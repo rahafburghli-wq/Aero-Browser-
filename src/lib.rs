@@ -1,19 +1,15 @@
 mod storage;
 mod url_input;
 
-use embedder_traits::EventLoopWaker;
 use egui::{Context, Key, TopBottomPanel};
+use embedder_traits::EventLoopWaker;
 use servo::{
     InputEvent, Modifiers, MouseButton as ServoMouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, RenderingContext, Servo, ServoBuilder, TouchEvent, TouchEventType,
-    TouchId, TouchPointerType, WebView, WebViewBuilder, WebViewPoint, WheelDelta,
-    WheelEvent, WheelMode, WindowRenderingContext,
+    MouseMoveEvent, RenderingContext, Servo, ServoBuilder, TouchEvent, TouchEventType, TouchId,
+    TouchPointerType, WebView, WebViewBuilder, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
+    WindowRenderingContext,
 };
-use std::{
-    cell::RefCell,
-    path::PathBuf,
-    rc::Rc,
-};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use tracing::warn;
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -124,17 +120,14 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
             }
         };
 
-        let rendering_context = match WindowRenderingContext::new(
-            display_handle,
-            window_handle,
-            window.inner_size(),
-        ) {
-            Ok(context) => Rc::new(context),
-            Err(error) => {
-                warn!(?error, "Aero could not create Servo's rendering context");
-                return;
-            }
-        };
+        let rendering_context =
+            match WindowRenderingContext::new(display_handle, window_handle, window.inner_size()) {
+                Ok(context) => Rc::new(context),
+                Err(error) => {
+                    warn!(?error, "Aero could not create Servo's rendering context");
+                    return;
+                }
+            };
 
         if let Err(error) = rendering_context.make_current() {
             warn!(?error, "Aero could not activate the rendering context");
@@ -158,16 +151,11 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
         });
 
         let initial_url = Url::parse(HOME_URL).expect("Aero's home URL is valid");
-        let initial_webview = WebViewBuilder::new(
-            &shared.servo,
-            shared.rendering_context.clone(),
-        )
-        .url(initial_url.clone())
-        .hidpi_scale_factor(euclid::Scale::new(
-            shared.window.scale_factor() as f32,
-        ))
-        .delegate(shared.clone())
-        .build();
+        let initial_webview = WebViewBuilder::new(&shared.servo, shared.rendering_context.clone())
+            .url(initial_url.clone())
+            .hidpi_scale_factor(euclid::Scale::new(shared.window.scale_factor() as f32))
+            .delegate(shared.clone())
+            .build();
 
         shared.webviews.borrow_mut().push(initial_webview);
 
@@ -271,11 +259,7 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
 
 impl BrowserWindow {
     fn active_webview(&self) -> Option<WebView> {
-        self.shared
-            .webviews
-            .borrow()
-            .get(self.active_tab)
-            .cloned()
+        self.shared.webviews.borrow().get(self.active_tab).cloned()
     }
 
     fn navigate(&mut self, value: &str) {
@@ -301,16 +285,12 @@ impl BrowserWindow {
             previous.hide();
         }
 
-        let webview = WebViewBuilder::new(
-            &self.shared.servo,
-            self.shared.rendering_context.clone(),
-        )
-        .url(url.clone())
-        .hidpi_scale_factor(euclid::Scale::new(
-            self.shared.window.scale_factor() as f32,
-        ))
-        .delegate(self.shared.clone())
-        .build();
+        let webview =
+            WebViewBuilder::new(&self.shared.servo, self.shared.rendering_context.clone())
+                .url(url.clone())
+                .hidpi_scale_factor(euclid::Scale::new(self.shared.window.scale_factor() as f32))
+                .delegate(self.shared.clone())
+                .build();
 
         self.shared.webviews.borrow_mut().push(webview);
         self.active_tab = self.shared.webviews.borrow().len() - 1;
@@ -372,7 +352,11 @@ impl BrowserWindow {
             .map(|(index, webview)| {
                 let title = webview
                     .page_title()
-                    .or_else(|| webview.url().and_then(|url| url.host_str().map(str::to_owned)))
+                    .or_else(|| {
+                        webview
+                            .url()
+                            .and_then(|url| url.host_str().map(str::to_owned))
+                    })
                     .unwrap_or_else(|| "New tab".to_owned());
                 (index, title)
             })
@@ -408,13 +392,18 @@ impl BrowserWindow {
                         if ui.add_sized([36.0, 36.0], egui::Button::new("↻")).clicked() {
                             reload = true;
                         }
-                        if ui.add_sized([36.0, 36.0], egui::Button::new("＋")).clicked() {
+                        if ui
+                            .add_sized([36.0, 36.0], egui::Button::new("＋"))
+                            .clicked()
+                        {
                             add_tab = true;
                         }
                         ui.add_space(4.0);
-                        ui.label(egui::RichText::new("AERO").strong().color(
-                            egui::Color32::from_rgb(142, 184, 255),
-                        ));
+                        ui.label(
+                            egui::RichText::new("AERO")
+                                .strong()
+                                .color(egui::Color32::from_rgb(142, 184, 255)),
+                        );
                     });
 
                     ui.add_space(7.0);
@@ -580,10 +569,8 @@ impl BrowserWindow {
 
     fn forward_mouse_move(&self, position: PhysicalPosition<f64>) {
         if let Some(webview) = self.active_webview() {
-            let point = WebViewPoint::Device(DevicePoint::new(
-                position.x as f32,
-                position.y as f32,
-            ));
+            let point =
+                WebViewPoint::Device(DevicePoint::new(position.x as f32, position.y as f32));
             webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point)));
         }
     }
@@ -615,12 +602,7 @@ impl BrowserWindow {
         }
     }
 
-    fn forward_touch(
-        &self,
-        phase: TouchPhase,
-        id: u64,
-        position: PhysicalPosition<f64>,
-    ) {
+    fn forward_touch(&self, phase: TouchPhase, id: u64, position: PhysicalPosition<f64>) {
         let event_type = match phase {
             TouchPhase::Started => TouchEventType::Down,
             TouchPhase::Moved => TouchEventType::Move,
