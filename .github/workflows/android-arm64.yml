@@ -1,0 +1,113 @@
+name: Android ARM64 APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aero-android-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Rust browser and APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: false
+          swap-storage: false
+
+      - name: Checkout Aero
+        uses: actions/checkout@v4
+
+      - name: Checkout Servo engine
+        run: |
+          git clone --depth 1 --branch v0.9.0 https://github.com/servo/servo.git "$RUNNER_TEMP/servo"
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "20.1"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          version: "0.11.16"
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: "17"
+          distribution: temurin
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-35"
+
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r29
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Bootstrap Servo build environment
+        working-directory: ${{ runner.temp }}/servo
+        run: |
+          sudo apt-get update
+          ./mach bootstrap --yes --skip-lints --skip-nextest
+
+      - name: Build Aero Rust library for Android ARM64
+        working-directory: ${{ runner.temp }}/servo
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          CARGO_INCREMENTAL: "0"
+        run: |
+          source <(./mach print-env --target aarch64-linux-android)
+          cargo build \
+            --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" \
+            --target aarch64-linux-android \
+            --release
+
+      - name: Package Aero APK
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp "$RUNNER_TEMP/servo/target/aarch64-linux-android/release/libmain.so" \
+            android/app/src/main/jniLibs/arm64-v8a/libmain.so
+          cd android
+          gradle --no-daemon :app:assembleDebug
+
+      - name: Verify APK contents
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "org.aerobrowser.app.debug"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libmain.so"
+
+      - name: Upload Aero APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aero-Browser-Android-ARM64
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
