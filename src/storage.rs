@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::{fs, io,
+use std::{
+    fs, io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
