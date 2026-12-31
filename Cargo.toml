@@ -1,0 +1,37 @@
+[package]
+name = "aero-browser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "main"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Servo is the browser engine. It is not Android WebView or Chromium.
+servo = { git = "https://github.com/servo/servo", tag = "v0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "js_jit", "harfrust"] }
+embedder_traits = { git = "https://github.com/servo/servo", tag = "v0.9.0", package = "servo-embedder-traits" }
+
+egui = "0.34.3"
+egui-winit = { version = "0.34.3", default-features = false, features = ["android-native-activity"] }
+egui_glow = "0.34.3"
+
+euclid = "0.22"
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+url = "2.5"
+webrender_api = "0.70"
+winit = { version = "0.30.13", features = ["android-native-activity"] }
+
+[package.metadata.android]
+package = "org.aerobrowser.app"
+label = "Aero Browser"
+assets = "assets"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
