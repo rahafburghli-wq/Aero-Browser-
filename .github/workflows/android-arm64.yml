@@ -76,6 +76,23 @@ jobs:
           sudo apt-get update
           ./mach bootstrap --yes --skip-lints --skip-nextest
 
+      - name: Install Rust Android ARM64 target
+        working-directory: ${{ runner.temp }}/servo
+        run: |
+          # Servo pins its Rust toolchain in rust-toolchain.toml. Run rustup
+          # from this directory so the target is installed for that exact toolchain.
+          rustup show active-toolchain
+          rustup target add aarch64-linux-android
+          rustup target list --installed | grep -Fx aarch64-linux-android
+
+      - name: Verify Android NDK linker
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          LINKER="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          test -x "$LINKER"
+          echo "Android ARM64 linker is available: $LINKER"
+
       - name: Build Aero Rust library for Android ARM64
         working-directory: ${{ runner.temp }}/servo
         env:
