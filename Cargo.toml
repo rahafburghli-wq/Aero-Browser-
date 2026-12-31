@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # Servo is the browser engine. It is not Android WebView or Chromium.
-servo = { git = "https://github.com/servo/servo", tag = "v0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "js_jit", "harfrust"] }
+servo = { git = "https://github.com/servo/servo", tag = "v0.9.0", default-features = false, features = ["aws-lc-rs", "bundled", "js_jit", "harfrust", "webgl", "subtlecrypto", "brotli-compression-stream"] }
 embedder_traits = { git = "https://github.com/servo/servo", tag = "v0.9.0", package = "servo-embedder-traits" }
 
 egui = "0.34.3"
@@ -30,7 +30,6 @@ winit = { version = "0.30.13", features = ["android-native-activity"] }
 [package.metadata.android]
 package = "org.aerobrowser.app"
 label = "Aero Browser"
-assets = "assets"
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
