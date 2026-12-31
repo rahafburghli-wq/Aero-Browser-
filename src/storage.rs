@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io,
+use std::{fs, io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -76,8 +74,7 @@ impl BrowserStore {
             fs::create_dir_all(parent)?;
         }
 
-        let bytes = serde_json::to_vec_pretty(self)
-            .map_err(io::Error::other)?;
+        let bytes = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
         let temporary_path = self.file_path.with_extension("json.tmp");
         fs::write(&temporary_path, bytes)?;
         fs::rename(temporary_path, &self.file_path)
