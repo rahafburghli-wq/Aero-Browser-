@@ -4,7 +4,7 @@ mod url_input;
 use embedder_traits::EventLoopWaker;
 use egui::{Context, Key, TopBottomPanel};
 use servo::{
-    InputEvent, MouseButton as ServoMouseButton, MouseButtonAction, MouseButtonEvent,
+    InputEvent, Modifiers, MouseButton as ServoMouseButton, MouseButtonAction, MouseButtonEvent,
     MouseMoveEvent, RenderingContext, Servo, ServoBuilder, TouchEvent, TouchEventType,
     TouchId, TouchPointerType, WebView, WebViewBuilder, WebViewPoint, WheelDelta,
     WheelEvent, WheelMode, WindowRenderingContext,
@@ -13,14 +13,13 @@ use std::{
     cell::RefCell,
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
 };
 use tracing::warn;
 use url::Url;
 use webrender_api::units::DevicePoint;
 use winit::{
     application::ApplicationHandler,
-    dpi::{PhysicalPosition, PhysicalSize},
+    dpi::PhysicalPosition,
     event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
     raw_window_handle::{HasDisplayHandle, HasWindowHandle},
@@ -141,6 +140,10 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
             warn!(?error, "Aero could not activate the rendering context");
             return;
         }
+
+        rustls::crypto::aws_lc_rs::default_provider()
+            .install_default()
+            .expect("Aero could not install the Rustls AWS-LC crypto provider");
 
         let servo = ServoBuilder::default()
             .event_loop_waker(Box::new(ServoWaker(event_loop.create_proxy())))
@@ -451,6 +454,7 @@ impl BrowserWindow {
                 });
 
             if show_bookmarks {
+                let mut close_bookmarks = false;
                 egui::Window::new("Bookmarks")
                     .open(&mut show_bookmarks)
                     .resizable(false)
@@ -461,13 +465,17 @@ impl BrowserWindow {
                         for bookmark in &bookmarks {
                             if ui.button(&bookmark.title).clicked() {
                                 navigate_to = Some(bookmark.url.clone());
-                                show_bookmarks = false;
+                                close_bookmarks = true;
                             }
                         }
                     });
+                if close_bookmarks {
+                    show_bookmarks = false;
+                }
             }
 
             if show_history {
+                let mut close_history = false;
                 egui::Window::new("History")
                     .open(&mut show_history)
                     .resizable(false)
@@ -478,13 +486,17 @@ impl BrowserWindow {
                         for entry in history.iter().take(30) {
                             if ui.button(&entry.title).clicked() {
                                 navigate_to = Some(entry.url.clone());
-                                show_history = false;
+                                close_history = true;
                             }
                         }
                     });
+                if close_history {
+                    show_history = false;
+                }
             }
 
             if show_tabs {
+                let mut close_tabs = false;
                 egui::Window::new("Tabs")
                     .open(&mut show_tabs)
                     .resizable(false)
@@ -492,10 +504,13 @@ impl BrowserWindow {
                         for (index, title) in &tabs {
                             if ui.button(title).clicked() {
                                 selected_tab = Some(*index);
-                                show_tabs = false;
+                                close_tabs = true;
                             }
                         }
                     });
+                if close_tabs {
+                    show_tabs = false;
+                }
             }
         });
 
@@ -645,6 +660,7 @@ impl BrowserWindow {
             webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(
                 WheelDelta { x, y, z: 0.0, mode },
                 point,
+                Modifiers::default(),
             )));
         }
     }
