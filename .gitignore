@@ -1,0 +1,8 @@
+/target/
+/build/
+/dist/
+*.apk
+*.aab
+*.so
+*.dSYM/
+.aero/
