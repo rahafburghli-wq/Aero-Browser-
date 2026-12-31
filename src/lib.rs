@@ -611,10 +611,8 @@ impl BrowserWindow {
         };
 
         if let Some(webview) = self.active_webview() {
-            let point = WebViewPoint::Device(DevicePoint::new(
-                position.x as f32,
-                position.y as f32,
-            ));
+            let point =
+                WebViewPoint::Device(DevicePoint::new(position.x as f32, position.y as f32));
             webview.notify_input_event(InputEvent::Touch(TouchEvent::new(
                 event_type,
                 TouchId(id as i32),
