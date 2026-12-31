@@ -61,6 +61,7 @@ impl servo::WebViewDelegate for SharedBrowser {
 struct AeroApp {
     browser: Option<BrowserWindow>,
     data_dir: PathBuf,
+    event_loop_proxy: EventLoopProxy<WakerEvent>,
 }
 
 struct BrowserWindow {
@@ -78,10 +79,11 @@ struct BrowserWindow {
 }
 
 impl AeroApp {
-    fn new(data_dir: PathBuf) -> Self {
+    fn new(data_dir: PathBuf, event_loop_proxy: EventLoopProxy<WakerEvent>) -> Self {
         Self {
             browser: None,
             data_dir,
+            event_loop_proxy,
         }
     }
 }
@@ -139,7 +141,7 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
             .expect("Aero could not install the Rustls AWS-LC crypto provider");
 
         let servo = ServoBuilder::default()
-            .event_loop_waker(Box::new(ServoWaker(event_loop.create_proxy())))
+            .event_loop_waker(Box::new(ServoWaker(self.event_loop_proxy.clone())))
             .build();
         servo.setup_logging();
 
@@ -660,7 +662,10 @@ fn aero_visuals() -> egui::Visuals {
 }
 
 fn launch(event_loop: EventLoop<WakerEvent>, data_dir: PathBuf) {
-    let mut app = AeroApp::new(data_dir);
+    // EventLoopProxy is created before run_app; ActiveEventLoop does not expose
+    // create_proxy() while handling the resumed callback.
+    let event_loop_proxy = event_loop.create_proxy();
+    let mut app = AeroApp::new(data_dir, event_loop_proxy);
     if let Err(error) = event_loop.run_app(&mut app) {
         warn!(?error, "Aero event loop stopped with an error");
     }
