@@ -34,3 +34,8 @@ label = "Aero Browser"
 [package.metadata.android.sdk]
 min_sdk_version = 26
 target_sdk_version = 35
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Servo's Android shell uses jemalloc because Android's tagged-pointer allocator
+# conflicts with SpiderMonkey's pointer tagging.
+servo-allocator = { git = "https://github.com/servo/servo", tag = "v0.9.0", features = ["use-jemalloc"] }
