@@ -24,8 +24,9 @@ use winit::{
 
 use crate::storage::BrowserStore;
 
-const HOME_URL: &str = "https://duckduckgo.com/";
-const TOOLBAR_HEIGHT: f32 = 102.0;
+const BLANK_URL: &str = "about:blank";
+const TOOLBAR_HEIGHT: f32 = 112.0;
+const BOTTOM_BAR_HEIGHT: f32 = 58.0;
 
 #[derive(Clone)]
 struct ServoWaker(EventLoopProxy<WakerEvent>);
@@ -76,6 +77,11 @@ struct BrowserWindow {
     show_bookmarks: bool,
     show_history: bool,
     show_tabs: bool,
+    show_menu: bool,
+    show_settings: bool,
+    show_start_page: bool,
+    dark_theme: bool,
+    page_touches: std::collections::HashSet<u64>,
 }
 
 impl AeroApp {
@@ -152,7 +158,7 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
             webviews: RefCell::new(Vec::new()),
         });
 
-        let initial_url = Url::parse(HOME_URL).expect("Aero's home URL is valid");
+        let initial_url = Url::parse(BLANK_URL).expect("Aero's blank URL is valid");
         let initial_webview = WebViewBuilder::new(&shared.servo, shared.rendering_context.clone())
             .url(initial_url.clone())
             .hidpi_scale_factor(euclid::Scale::new(shared.window.scale_factor() as f32))
@@ -184,8 +190,7 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
             }
         };
 
-        let mut store = BrowserStore::load(&self.data_dir);
-        store.add_visit("DuckDuckGo".to_owned(), initial_url.to_string());
+        let store = BrowserStore::load(&self.data_dir);
 
         self.browser = Some(BrowserWindow {
             shared,
@@ -199,6 +204,11 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
             show_bookmarks: false,
             show_history: false,
             show_tabs: false,
+            show_menu: false,
+            show_settings: false,
+            show_start_page: true,
+            dark_theme: true,
+            page_touches: std::collections::HashSet::new(),
         });
     }
 
@@ -246,8 +256,30 @@ impl ApplicationHandler<WakerEvent> for AeroApp {
             WindowEvent::MouseInput { state, button, .. } if !response.consumed => {
                 browser.forward_mouse_button(state, button);
             }
-            WindowEvent::Touch(touch) if !response.consumed => {
-                browser.forward_touch(touch.phase, touch.id, touch.location);
+            WindowEvent::Touch(touch) => {
+                // egui may claim Android touch events even when no toolbar control
+                // was hit. Route touch sequences that begin in the page viewport
+                // directly to Servo so links, scrolling, and form controls work.
+                let scale = browser.shared.window.scale_factor();
+                let height = browser.shared.window.inner_size().height as f64;
+                match touch.phase {
+                    TouchPhase::Started => {
+                        let page_top = TOOLBAR_HEIGHT as f64 * scale;
+                        let page_bottom = height - BOTTOM_BAR_HEIGHT as f64 * scale;
+                        if touch.location.y >= page_top && touch.location.y <= page_bottom {
+                            browser.page_touches.insert(touch.id);
+                            browser.forward_touch(touch.phase, touch.id, touch.location);
+                        }
+                    }
+                    TouchPhase::Moved | TouchPhase::Ended | TouchPhase::Cancelled => {
+                        if browser.page_touches.contains(&touch.id) {
+                            browser.forward_touch(touch.phase, touch.id, touch.location);
+                            if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                                browser.page_touches.remove(&touch.id);
+                            }
+                        }
+                    }
+                }
             }
             WindowEvent::MouseWheel { delta, .. } if !response.consumed => {
                 browser.forward_wheel(delta);
@@ -270,6 +302,7 @@ impl BrowserWindow {
                 if let Some(webview) = self.active_webview() {
                     webview.load(url.clone());
                     self.address = url.to_string();
+                    self.show_start_page = false;
                     self.store.add_visit(
                         url.host_str().unwrap_or("Website").to_owned(),
                         url.to_string(),
@@ -296,7 +329,8 @@ impl BrowserWindow {
 
         self.shared.webviews.borrow_mut().push(webview);
         self.active_tab = self.shared.webviews.borrow().len() - 1;
-        self.address = url.to_string();
+        self.address = if url.as_str() == BLANK_URL { String::new() } else { url.to_string() };
+        self.show_start_page = url.as_str() == BLANK_URL;
         if let Some(active) = self.active_webview() {
             active.show();
         }
@@ -319,10 +353,12 @@ impl BrowserWindow {
         self.active_tab = index;
         if let Some(active) = self.active_webview() {
             active.show();
-            self.address = active
-                .url()
+            let active_url = active.url();
+            self.show_start_page = active_url.as_ref().is_none_or(|url| url.as_str() == BLANK_URL);
+            self.address = active_url
+                .filter(|url| url.as_str() != BLANK_URL)
                 .map(|url| url.to_string())
-                .unwrap_or_else(|| HOME_URL.to_owned());
+                .unwrap_or_default();
         }
         self.shared.window.request_redraw();
     }
@@ -336,172 +372,452 @@ impl BrowserWindow {
         if let Some(webview) = self.active_webview() {
             webview.paint();
             if let Some(url) = webview.url() {
-                self.address = url.to_string();
+                if url.as_str() == BLANK_URL {
+                    self.show_start_page = true;
+                    self.address.clear();
+                } else {
+                    self.show_start_page = false;
+                    self.address = url.to_string();
+                }
             }
         }
 
         let window = &self.shared.window;
         let raw_input = self.egui_state.take_egui_input(window);
-
         let bookmarks = self.store.bookmarks.clone();
         let history = self.store.history.clone();
-        let tabs: Vec<(usize, String)> = self
+        let tabs: Vec<(usize, String, bool)> = self
             .shared
             .webviews
             .borrow()
             .iter()
             .enumerate()
             .map(|(index, webview)| {
+                let url = webview.url();
                 let title = webview
                     .page_title()
-                    .or_else(|| {
-                        webview
-                            .url()
-                            .and_then(|url| url.host_str().map(str::to_owned))
-                    })
+                    .or_else(|| url.as_ref().and_then(|url| url.host_str().map(str::to_owned)))
                     .unwrap_or_else(|| "New tab".to_owned());
-                (index, title)
+                (index, title, url.as_ref().is_none_or(|url| url.as_str() == BLANK_URL))
             })
             .collect();
 
         let tab_count = tabs.len();
-        let current_url = self.address.clone();
         let mut address = self.address.clone();
         let mut navigate_to: Option<String> = None;
         let mut go_back = false;
         let mut go_forward = false;
         let mut reload = false;
         let mut add_tab = false;
+        let mut go_home = false;
         let mut add_bookmark = false;
         let mut selected_tab = None;
+        let mut close_tab = None;
         let mut show_bookmarks = self.show_bookmarks;
         let mut show_history = self.show_history;
         let mut show_tabs = self.show_tabs;
+        let mut show_menu = self.show_menu;
+        let mut show_settings = self.show_settings;
+        let mut dark_theme = self.dark_theme;
 
-        self.egui_context.set_visuals(aero_visuals());
+        self.egui_context.set_visuals(aero_visuals(dark_theme));
         let mut output = self.egui_context.run(raw_input, |ctx| {
             TopBottomPanel::top("aero_toolbar")
                 .exact_height(TOOLBAR_HEIGHT)
+                .frame(
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgb(12, 19, 32))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(35, 49, 70)))
+                        .inner_margin(egui::Margin::same(8)),
+                )
                 .show(ctx, |ui| {
-                    ui.add_space(4.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(7.0, 5.0);
+
+                    // Brand row.
                     ui.horizontal(|ui| {
-                        if ui.add_sized([36.0, 36.0], egui::Button::new("←")).clicked() {
-                            go_back = true;
-                        }
-                        if ui.add_sized([36.0, 36.0], egui::Button::new("→")).clicked() {
-                            go_forward = true;
-                        }
-                        if ui.add_sized([36.0, 36.0], egui::Button::new("↻")).clicked() {
-                            reload = true;
-                        }
-                        if ui
-                            .add_sized([36.0, 36.0], egui::Button::new("＋"))
-                            .clicked()
-                        {
-                            add_tab = true;
-                        }
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("AERO")
-                                .strong()
-                                .color(egui::Color32::from_rgb(142, 184, 255)),
-                        );
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(54, 119, 220))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::same(5))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new("A")
+                                        .size(19.0)
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                );
+                            });
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("AERO")
+                                    .size(17.0)
+                                    .strong()
+                                    .color(egui::Color32::from_rgb(232, 241, 255)),
+                            );
+                            ui.label(
+                                egui::RichText::new("BROWSER")
+                                    .size(8.0)
+                                    .strong()
+                                    .color(egui::Color32::from_rgb(121, 151, 190)),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_sized([34.0, 31.0], egui::Button::new(
+                                    egui::RichText::new("⋮").size(22.0),
+                                ))
+                                .clicked()
+                            {
+                                show_menu = !show_menu;
+                            }
+                            if ui
+                                .add_sized([34.0, 31.0], egui::Button::new(
+                                    egui::RichText::new("＋").size(20.0),
+                                ))
+                                .clicked()
+                            {
+                                add_tab = true;
+                            }
+                            ui.label(
+                                egui::RichText::new(format!("{tab_count}"))
+                                    .size(11.0)
+                                    .color(egui::Color32::from_rgb(147, 170, 201)),
+                            );
+                        });
                     });
 
-                    ui.add_space(7.0);
+                    // Address / search field.
                     ui.horizontal(|ui| {
-                        let width = (ui.available_width() - 58.0).max(120.0);
-                        let response = ui.add_sized(
-                            [width, 38.0],
-                            egui::TextEdit::singleline(&mut address)
-                                .hint_text("Search or enter address")
-                                .desired_width(width),
-                        );
-                        let enter_pressed = response.lost_focus()
-                            && ui.input(|input| input.key_pressed(Key::Enter));
-                        if enter_pressed || ui.button("Go").clicked() {
+                        let width = (ui.available_width() - 49.0).max(100.0);
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(25, 37, 56))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 65, 91)))
+                            .corner_radius(egui::CornerRadius::same(14))
+                            .inner_margin(egui::Margin::same(7))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("⌕")
+                                            .size(20.0)
+                                            .color(egui::Color32::from_rgb(121, 171, 244)),
+                                    );
+                                    let response = ui.add_sized(
+                                        [width - 39.0, 28.0],
+                                        egui::TextEdit::singleline(&mut address)
+                                            .frame(false)
+                                            .hint_text("Search or enter a website")
+                                            .desired_width(width - 39.0),
+                                    );
+                                    let enter = response.lost_focus()
+                                        && ui.input(|input| input.key_pressed(Key::Enter));
+                                    if enter {
+                                        navigate_to = Some(address.clone());
+                                    }
+                                });
+                            });
+                        if ui
+                            .add_sized([38.0, 39.0], egui::Button::new(
+                                egui::RichText::new("→").size(21.0).strong(),
+                            ))
+                            .clicked()
+                        {
                             navigate_to = Some(address.clone());
+                        }
+                    });
+
+                    // Navigation controls.
+                    ui.horizontal(|ui| {
+                        if ui.add_sized([33.0, 25.0], egui::Button::new("‹")).clicked() {
+                            go_back = true;
+                        }
+                        if ui.add_sized([33.0, 25.0], egui::Button::new("›")).clicked() {
+                            go_forward = true;
+                        }
+                        if ui.add_sized([33.0, 25.0], egui::Button::new("↻")).clicked() {
+                            reload = true;
+                        }
+                        if ui.add_sized([33.0, 25.0], egui::Button::new("⌂")).clicked() {
+                            go_home = true;
+                        }
+                        ui.add_space(3.0);
+                        let current_host = self
+                            .active_webview()
+                            .and_then(|webview| webview.url())
+                            .and_then(|url| url.host_str().map(str::to_owned));
+                        if let Some(host) = current_host {
+                            ui.label(
+                                egui::RichText::new(format!("🔒  {host}"))
+                                    .size(10.0)
+                                    .color(egui::Color32::from_rgb(129, 164, 211)),
+                            );
+                        } else {
+                            ui.label(
+                                egui::RichText::new("Your web, your way")
+                                    .size(10.0)
+                                    .color(egui::Color32::from_rgb(111, 139, 175)),
+                            );
                         }
                     });
                 });
 
             TopBottomPanel::bottom("aero_bottom_bar")
-                .exact_height(46.0)
+                .exact_height(BOTTOM_BAR_HEIGHT)
+                .frame(
+                    egui::Frame::new()
+                        .fill(egui::Color32::from_rgb(12, 19, 32))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(35, 49, 70)))
+                        .inner_margin(egui::Margin::same(7)),
+                )
                 .show(ctx, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        if ui.button("Bookmarks").clicked() {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+                    ui.horizontal(|ui| {
+                        let width = (ui.available_width() - 12.0) / 4.0;
+                        if ui.add_sized([width, 40.0], egui::Button::new("⌂\nHome")).clicked() {
+                            go_home = true;
+                        }
+                        if ui.add_sized([width, 40.0], egui::Button::new("☆\nSaved")).clicked() {
                             show_bookmarks = !show_bookmarks;
+                            show_history = false;
+                            show_tabs = false;
                         }
-                        if ui.button("History").clicked() {
-                            show_history = !show_history;
-                        }
-                        if ui.button(format!("{tab_count} tabs")).clicked() {
+                        if ui.add_sized([width, 40.0], egui::Button::new(format!("▣\nTabs {tab_count}"))).clicked() {
                             show_tabs = !show_tabs;
+                            show_bookmarks = false;
+                            show_history = false;
                         }
-                        if ui.button("☆ Save").clicked() {
-                            add_bookmark = true;
+                        if ui.add_sized([width, 40.0], egui::Button::new("◷\nHistory")).clicked() {
+                            show_history = !show_history;
+                            show_bookmarks = false;
+                            show_tabs = false;
                         }
                     });
                 });
 
-            if show_bookmarks {
-                let mut close_bookmarks = false;
-                egui::Window::new("Bookmarks")
-                    .open(&mut show_bookmarks)
-                    .resizable(false)
+            if self.show_start_page {
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(9, 15, 26))
+                            .inner_margin(egui::Margin::same(18)),
+                    )
                     .show(ctx, |ui| {
-                        if bookmarks.is_empty() {
-                            ui.label("Your saved pages will appear here.");
-                        }
-                        for bookmark in &bookmarks {
-                            if ui.button(&bookmark.title).clicked() {
-                                navigate_to = Some(bookmark.url.clone());
-                                close_bookmarks = true;
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            ui.add_space(16.0);
+                            ui.vertical_centered(|ui| {
+                                egui::Frame::new()
+                                    .fill(egui::Color32::from_rgb(36, 87, 160))
+                                    .corner_radius(egui::CornerRadius::same(22))
+                                    .inner_margin(egui::Margin::same(13))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            egui::RichText::new("A")
+                                                .size(40.0)
+                                                .strong()
+                                                .color(egui::Color32::WHITE),
+                                        );
+                                    });
+                                ui.add_space(12.0);
+                                ui.label(
+                                    egui::RichText::new("The web, in a new light.")
+                                        .size(23.0)
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(235, 243, 255)),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Welcome to Aero Browser")
+                                        .size(13.0)
+                                        .color(egui::Color32::from_rgb(139, 164, 198)),
+                                );
+                            });
+
+                            ui.add_space(28.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("QUICK ACCESS")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(119, 151, 194)),
+                                );
+                                ui.add_space(5.0);
+                                ui.label(
+                                    egui::RichText::new("Your favourite places")
+                                        .size(10.0)
+                                        .color(egui::Color32::from_rgb(91, 116, 149)),
+                                );
+                            });
+                            ui.add_space(10.0);
+
+                            let shortcuts = [
+                                ("G", "Google", "https://www.google.com/"),
+                                ("▶", "YouTube", "https://www.youtube.com/"),
+                                ("W", "Wikipedia", "https://www.wikipedia.org/"),
+                                ("GH", "GitHub", "https://github.com/"),
+                                ("R", "Reddit", "https://www.reddit.com/"),
+                                ("D", "DuckDuckGo", "https://duckduckgo.com/"),
+                            ];
+                            for row in shortcuts.chunks(3) {
+                                ui.horizontal(|ui| {
+                                    let card_width = (ui.available_width() - 16.0) / 3.0;
+                                    for (mark, title, url) in row {
+                                        let fill = egui::Frame::new()
+                                            .fill(egui::Color32::from_rgb(20, 31, 48))
+                                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(38, 54, 77)))
+                                            .corner_radius(egui::CornerRadius::same(14))
+                                            .inner_margin(egui::Margin::same(8));
+                                        let clicked = fill.show(ui, |ui| {
+                                            ui.set_min_width(card_width - 16.0);
+                                            ui.set_min_height(66.0);
+                                            ui.vertical_centered(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(*mark)
+                                                        .size(21.0)
+                                                        .strong()
+                                                        .color(egui::Color32::from_rgb(128, 180, 255)),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(*title)
+                                                        .size(10.0)
+                                                        .color(egui::Color32::from_rgb(205, 218, 238)),
+                                                );
+                                            });
+                                        });
+                                        if ui.interact(
+                                            clicked.response.rect,
+                                            ui.id().with(*title),
+                                            egui::Sense::click(),
+                                        ).clicked() {
+                                            navigate_to = Some((*url).to_owned());
+                                        }
+                                    }
+                                });
+                                ui.add_space(8.0);
                             }
+
+                            ui.add_space(18.0);
+                            egui::Frame::new()
+                                .fill(egui::Color32::from_rgb(17, 27, 43))
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(36, 52, 74)))
+                                .corner_radius(egui::CornerRadius::same(14))
+                                .inner_margin(egui::Margin::same(12))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new("AERO TIP")
+                                            .size(9.0)
+                                            .strong()
+                                            .color(egui::Color32::from_rgb(118, 159, 218)),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new("Type any website or search in the address bar above.")
+                                            .size(11.0)
+                                            .color(egui::Color32::from_rgb(176, 193, 216)),
+                                    );
+                                });
+                        });
+                    });
+            }
+
+            if show_menu {
+                egui::Window::new("Aero menu")
+                    .open(&mut show_menu)
+                    .resizable(false)
+                    .collapsible(false)
+                    .show(ctx, |ui| {
+                        if ui.button("＋  New tab").clicked() {
+                            add_tab = true;
+                            show_menu = false;
+                        }
+                        if ui.button("☆  Bookmarks").clicked() {
+                            show_bookmarks = true;
+                            show_menu = false;
+                        }
+                        if ui.button("◷  History").clicked() {
+                            show_history = true;
+                            show_menu = false;
+                        }
+                        if ui.button("⚙  Settings").clicked() {
+                            show_settings = true;
+                            show_menu = false;
                         }
                     });
-                if close_bookmarks {
-                    show_bookmarks = false;
-                }
+            }
+
+            if show_settings {
+                egui::Window::new("Settings")
+                    .open(&mut show_settings)
+                    .resizable(false)
+                    .collapsible(false)
+                    .show(ctx, |ui| {
+                        ui.label("Appearance");
+                        ui.horizontal(|ui| {
+                            ui.label("Dark theme");
+                            ui.checkbox(&mut dark_theme, "");
+                        });
+                        ui.separator();
+                        ui.label("Search");
+                        ui.label("Enter a website or type words in the address bar to search with DuckDuckGo.");
+                    });
+            }
+
+            if show_bookmarks {
+                egui::Window::new("Saved pages")
+                    .open(&mut show_bookmarks)
+                    .resizable(false)
+                    .collapsible(false)
+                    .show(ctx, |ui| {
+                        if bookmarks.is_empty() {
+                            ui.label("No saved pages yet.");
+                        }
+                        for bookmark in &bookmarks {
+                            ui.horizontal(|ui| {
+                                if ui.button(&bookmark.title).clicked() {
+                                    navigate_to = Some(bookmark.url.clone());
+                                    show_bookmarks = false;
+                                }
+                                if ui.small_button("×").clicked() {
+                                    self.store.remove_bookmark(&bookmark.url);
+                                }
+                            });
+                        }
+                    });
             }
 
             if show_history {
-                let mut close_history = false;
-                egui::Window::new("History")
+                egui::Window::new("Recent history")
                     .open(&mut show_history)
                     .resizable(false)
+                    .collapsible(false)
                     .show(ctx, |ui| {
                         if history.is_empty() {
-                            ui.label("Pages you visit will appear here.");
+                            ui.label("Your visited pages will appear here.");
                         }
-                        for entry in history.iter().take(30) {
-                            if ui.button(&entry.title).clicked() {
+                        for entry in history.iter().take(40) {
+                            if ui.button(format!("{}\n{}", entry.title, entry.url)).clicked() {
                                 navigate_to = Some(entry.url.clone());
-                                close_history = true;
+                                show_history = false;
                             }
                         }
                     });
-                if close_history {
-                    show_history = false;
-                }
             }
 
             if show_tabs {
-                let mut close_tabs = false;
-                egui::Window::new("Tabs")
+                egui::Window::new("Your tabs")
                     .open(&mut show_tabs)
                     .resizable(false)
+                    .collapsible(false)
                     .show(ctx, |ui| {
-                        for (index, title) in &tabs {
-                            if ui.button(title).clicked() {
-                                selected_tab = Some(*index);
-                                close_tabs = true;
-                            }
+                        for (index, title, blank) in &tabs {
+                            ui.horizontal(|ui| {
+                                let label = if *blank { "New tab".to_owned() } else { title.clone() };
+                                if ui.button(format!("{}  {}", if *index == self.active_tab { "●" } else { "○" }, label)).clicked() {
+                                    selected_tab = Some(*index);
+                                    show_tabs = false;
+                                }
+                                if ui.small_button("×").clicked() {
+                                    close_tab = Some(*index);
+                                }
+                            });
                         }
                     });
-                if close_tabs {
-                    show_tabs = false;
-                }
             }
         });
 
@@ -525,19 +841,52 @@ impl BrowserWindow {
         self.show_bookmarks = show_bookmarks;
         self.show_history = show_history;
         self.show_tabs = show_tabs;
+        self.show_menu = show_menu;
+        self.show_settings = show_settings;
+        self.dark_theme = dark_theme;
 
         if let Some(url) = navigate_to {
             self.navigate(&url);
         }
+        if go_home {
+            if let Some(webview) = self.active_webview() {
+                webview.load(Url::parse(BLANK_URL).expect("valid blank URL"));
+            }
+            self.address.clear();
+            self.show_start_page = true;
+            self.shared.window.request_redraw();
+        }
         if let Some(index) = selected_tab {
             self.switch_tab(index);
         }
+        if let Some(index) = close_tab {
+            let mut webviews = self.shared.webviews.borrow_mut();
+            if webviews.len() > 1 && index < webviews.len() {
+                webviews.remove(index);
+                if self.active_tab >= webviews.len() {
+                    self.active_tab = webviews.len() - 1;
+                } else if index < self.active_tab {
+                    self.active_tab -= 1;
+                } else if index == self.active_tab {
+                    self.active_tab = index.min(webviews.len() - 1);
+                }
+                if let Some(active) = webviews.get(self.active_tab) {
+                    active.show();
+                    let active_url = active.url();
+                    self.show_start_page = active_url.as_ref().is_none_or(|url| url.as_str() == BLANK_URL);
+                    self.address = active_url
+                        .filter(|url| url.as_str() != BLANK_URL)
+                        .map(|url| url.to_string())
+                        .unwrap_or_default();
+                }
+            }
+        }
         if add_tab {
-            self.new_tab(Url::parse(HOME_URL).expect("valid home URL"));
+            self.new_tab(Url::parse(BLANK_URL).expect("valid blank URL"));
         }
         if add_bookmark {
             if let Some(webview) = self.active_webview() {
-                if let Some(url) = webview.url() {
+                if let Some(url) = webview.url().filter(|url| url.as_str() != BLANK_URL) {
                     let title = webview
                         .page_title()
                         .unwrap_or_else(|| url.host_str().unwrap_or("Saved page").to_owned());
@@ -564,9 +913,8 @@ impl BrowserWindow {
                 webview.reload();
             }
         }
-        if current_url != self.address {
-            self.shared.window.request_redraw();
-        }
+        self.shared.servo.spin_event_loop();
+        self.shared.window.request_redraw();
     }
 
     fn forward_mouse_move(&self, position: PhysicalPosition<f64>) {
@@ -648,16 +996,18 @@ impl BrowserWindow {
     }
 }
 
-fn aero_visuals() -> egui::Visuals {
-    let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = egui::Color32::from_rgb(13, 20, 34);
-    visuals.window_fill = egui::Color32::from_rgb(20, 29, 46);
-    visuals.extreme_bg_color = egui::Color32::from_rgb(8, 13, 23);
-    visuals.faint_bg_color = egui::Color32::from_rgb(34, 46, 66);
-    visuals.override_text_color = Some(egui::Color32::from_rgb(236, 242, 252));
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(29, 43, 66);
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(48, 70, 105);
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(58, 105, 168);
+fn aero_visuals(dark: bool) -> egui::Visuals {
+    let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    if dark {
+        visuals.panel_fill = egui::Color32::from_rgb(12, 19, 32);
+        visuals.window_fill = egui::Color32::from_rgb(18, 29, 46);
+        visuals.extreme_bg_color = egui::Color32::from_rgb(8, 13, 23);
+        visuals.faint_bg_color = egui::Color32::from_rgb(34, 46, 66);
+        visuals.override_text_color = Some(egui::Color32::from_rgb(236, 242, 252));
+        visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(29, 43, 66);
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(48, 70, 105);
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(58, 105, 168);
+    }
     visuals
 }
 
