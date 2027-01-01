@@ -349,7 +349,7 @@ impl BrowserWindow {
 
     fn switch_tab(&mut self, index: usize) {
         let count = self.shared.webviews.borrow().len();
-        if index >= count || index == self.active_tab {
+        if index >= count || index == active_tab {
             return;
         }
 
@@ -434,6 +434,13 @@ impl BrowserWindow {
         let mut show_menu = self.show_menu;
         let mut show_settings = self.show_settings;
         let mut dark_theme = self.dark_theme;
+        let show_start_page = self.show_start_page;
+        let active_tab = self.active_tab;
+        let current_host = self
+            .active_webview()
+            .and_then(|webview| webview.url())
+            .and_then(|url| url.host_str().map(str::to_owned));
+        let mut remove_bookmark: Option<String> = None;
 
         self.egui_context.set_visuals(aero_visuals(dark_theme));
         let mut output = self.egui_context.run(raw_input, |ctx| {
@@ -558,10 +565,6 @@ impl BrowserWindow {
                             add_bookmark = true;
                         }
                         ui.add_space(3.0);
-                        let current_host = self
-                            .active_webview()
-                            .and_then(|webview| webview.url())
-                            .and_then(|url| url.host_str().map(str::to_owned));
                         if let Some(host) = current_host {
                             ui.label(
                                 egui::RichText::new(format!("🔒  {host}"))
@@ -611,7 +614,7 @@ impl BrowserWindow {
                     });
                 });
 
-            if self.show_start_page {
+            if show_start_page {
                 egui::CentralPanel::default()
                     .frame(
                         egui::Frame::new()
@@ -797,7 +800,7 @@ impl BrowserWindow {
                                     close_bookmarks = true;
                                 }
                                 if ui.small_button("×").clicked() {
-                                    self.store.remove_bookmark(&bookmark.url);
+                                    remove_bookmark = Some(bookmark.url.clone());
                                 }
                             });
                         }
@@ -879,6 +882,9 @@ impl BrowserWindow {
         self.show_settings = show_settings;
         self.dark_theme = dark_theme;
 
+        if let Some(url) = remove_bookmark {
+            self.store.remove_bookmark(&url);
+        }
         if let Some(url) = navigate_to {
             self.navigate(&url);
         }
