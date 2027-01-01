@@ -842,7 +842,7 @@ impl BrowserWindow {
                         for (index, title, blank) in &tabs {
                             ui.horizontal(|ui| {
                                 let label = if *blank { "New tab".to_owned() } else { title.clone() };
-                                if ui.button(format!("{}  {}", if *index == self.active_tab { "●" } else { "○" }, label)).clicked() {
+                                if ui.button(format!("{}  {}", if *index == active_tab { "●" } else { "○" }, label)).clicked() {
                                     selected_tab = Some(*index);
                                     close_tabs = true;
                                 }
