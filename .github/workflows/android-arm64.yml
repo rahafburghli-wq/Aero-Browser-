@@ -128,10 +128,21 @@ jobs:
 
       - name: Package Aero APK
         working-directory: ${{ github.workspace }}
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          NATIVE_LIBS="android/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$NATIVE_LIBS"
           cp "$RUNNER_TEMP/servo/target/aarch64-linux-android/release/libmain.so" \
-            android/app/src/main/jniLibs/arm64-v8a/libmain.so
+            "$NATIVE_LIBS/libmain.so"
+
+          # The Servo Rust library links against the Android NDK's shared
+          # libc++ runtime. NativeActivity will fail to load libmain.so unless
+          # this matching ARM64 runtime is packaged beside it.
+          CXX_RUNTIME="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+          test -s "$CXX_RUNTIME"
+          cp "$CXX_RUNTIME" "$NATIVE_LIBS/libc++_shared.so"
+
           cd android
           gradle --no-daemon :app:assembleDebug
 
@@ -141,6 +152,7 @@ jobs:
           test -s "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "org.aerobrowser.app.debug"
           unzip -l "$APK" | grep "lib/arm64-v8a/libmain.so"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libc++_shared.so"
 
       - name: Upload Aero APK
         uses: actions/upload-artifact@v4
