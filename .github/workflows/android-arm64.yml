@@ -106,7 +106,7 @@ jobs:
             -type f -name libunwind.a -print -quit)"
           test -n "$LIBUNWIND"
           BUILTINS_DIR="$(dirname "$LIBUNWIND")"
-          printf 'INPUT(-lunwind)\\n' > "$BUILTINS_DIR/libgcc.a"
+          printf '%s\n' 'INPUT(-lunwind)' > "$BUILTINS_DIR/libgcc.a"
           echo "AERO_ANDROID_BUILTINS_DIR=$BUILTINS_DIR" >> "$GITHUB_ENV"
           test -s "$BUILTINS_DIR/libgcc.a"
           echo "Installed libgcc -> libunwind compatibility script in $BUILTINS_DIR"
