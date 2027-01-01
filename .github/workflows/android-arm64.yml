@@ -93,23 +93,25 @@ jobs:
           test -x "$LINKER"
           echo "Android ARM64 linker is available: $LINKER"
 
-      - name: Add Rust Android unwinder compatibility shim
+      - name: Add Rust Android compiler-runtime compatibility shim
         env:
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         shell: bash
         run: |
-          # Rust's prebuilt Android standard library still requests -lgcc.
-          # NDK r23+ replaced that archive with libunwind, so provide the
-          # compatibility linker script recommended by the Rust Android
-          # toolchain maintainers.
-          LIBUNWIND="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64" \
-            -type f -name libunwind.a -print -quit)"
-          test -n "$LIBUNWIND"
-          BUILTINS_DIR="$(dirname "$LIBUNWIND")"
-          printf '%s\n' 'INPUT(-lunwind)' > "$BUILTINS_DIR/libgcc.a"
-          echo "AERO_ANDROID_BUILTINS_DIR=$BUILTINS_DIR" >> "$GITHUB_ENV"
-          test -s "$BUILTINS_DIR/libgcc.a"
-          echo "Installed libgcc -> libunwind compatibility script in $BUILTINS_DIR"
+          # NDK r29 ships compiler-rt instead of GCC's libgcc.a. Cargo/Servo
+          # still passes -lgcc for Android, so resolve the correct ARM64
+          # compiler runtime with the NDK's own Clang driver and map libgcc.a
+          # to that exact target archive (not a host-architecture unwinder).
+          TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+          CLANG="$TOOLCHAIN/bin/clang"
+          SYSROOT="$TOOLCHAIN/sysroot"
+          BUILTINS="$("$CLANG" --target=aarch64-linux-android30 --sysroot="$SYSROOT" -print-libgcc-file-name)"
+          test -f "$BUILTINS"
+          SHIM_DIR="$RUNNER_TEMP/aero-android-link-shims"
+          mkdir -p "$SHIM_DIR"
+          printf 'INPUT("%s")\n' "$BUILTINS" > "$SHIM_DIR/libgcc.a"
+          echo "AERO_ANDROID_LINK_SHIM_DIR=$SHIM_DIR" >> "$GITHUB_ENV"
+          echo "Mapped -lgcc to the NDK ARM64 compiler runtime: $BUILTINS"
 
       - name: Build Aero Rust library for Android ARM64
         working-directory: ${{ runner.temp }}/servo
@@ -118,7 +120,7 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: |
           source <(./mach print-env --target aarch64-linux-android)
-          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-L$AERO_ANDROID_BUILTINS_DIR"
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-L$AERO_ANDROID_LINK_SHIM_DIR"
           cargo build \
             --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" \
             --target aarch64-linux-android \
