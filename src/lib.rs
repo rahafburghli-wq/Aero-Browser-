@@ -25,7 +25,7 @@ use winit::{
 use crate::storage::BrowserStore;
 
 const BLANK_URL: &str = "about:blank";
-const TOOLBAR_HEIGHT: f32 = 112.0;
+const TOOLBAR_HEIGHT: f32 = 124.0;
 const BOTTOM_BAR_HEIGHT: f32 = 58.0;
 
 #[derive(Clone)]
@@ -334,10 +334,12 @@ impl BrowserWindow {
         if let Some(active) = self.active_webview() {
             active.show();
         }
-        self.store.add_visit(
-            url.host_str().unwrap_or("Website").to_owned(),
-            url.to_string(),
-        );
+        if url.as_str() != BLANK_URL {
+            self.store.add_visit(
+                url.host_str().unwrap_or("Website").to_owned(),
+                url.to_string(),
+            );
+        }
         self.shared.window.request_redraw();
     }
 
@@ -539,6 +541,9 @@ impl BrowserWindow {
                         if ui.add_sized([33.0, 25.0], egui::Button::new("⌂")).clicked() {
                             go_home = true;
                         }
+                        if ui.add_sized([33.0, 25.0], egui::Button::new("☆")).clicked() {
+                            add_bookmark = true;
+                        }
                         ui.add_space(3.0);
                         let current_host = self
                             .active_webview()
@@ -717,6 +722,7 @@ impl BrowserWindow {
             }
 
             if show_menu {
+                let mut close_menu = false;
                 egui::Window::new("Aero menu")
                     .open(&mut show_menu)
                     .resizable(false)
@@ -724,21 +730,24 @@ impl BrowserWindow {
                     .show(ctx, |ui| {
                         if ui.button("＋  New tab").clicked() {
                             add_tab = true;
-                            show_menu = false;
+                            close_menu = true;
                         }
                         if ui.button("☆  Bookmarks").clicked() {
                             show_bookmarks = true;
-                            show_menu = false;
+                            close_menu = true;
                         }
                         if ui.button("◷  History").clicked() {
                             show_history = true;
-                            show_menu = false;
+                            close_menu = true;
                         }
                         if ui.button("⚙  Settings").clicked() {
                             show_settings = true;
-                            show_menu = false;
+                            close_menu = true;
                         }
                     });
+                if close_menu {
+                    show_menu = false;
+                }
             }
 
             if show_settings {
@@ -759,6 +768,7 @@ impl BrowserWindow {
             }
 
             if show_bookmarks {
+                let mut close_bookmarks = false;
                 egui::Window::new("Saved pages")
                     .open(&mut show_bookmarks)
                     .resizable(false)
@@ -771,7 +781,7 @@ impl BrowserWindow {
                             ui.horizontal(|ui| {
                                 if ui.button(&bookmark.title).clicked() {
                                     navigate_to = Some(bookmark.url.clone());
-                                    show_bookmarks = false;
+                                    close_bookmarks = true;
                                 }
                                 if ui.small_button("×").clicked() {
                                     self.store.remove_bookmark(&bookmark.url);
@@ -779,9 +789,13 @@ impl BrowserWindow {
                             });
                         }
                     });
+                if close_bookmarks {
+                    show_bookmarks = false;
+                }
             }
 
             if show_history {
+                let mut close_history = false;
                 egui::Window::new("Recent history")
                     .open(&mut show_history)
                     .resizable(false)
@@ -791,15 +805,19 @@ impl BrowserWindow {
                             ui.label("Your visited pages will appear here.");
                         }
                         for entry in history.iter().take(40) {
-                            if ui.button(format!("{}\n{}", entry.title, entry.url)).clicked() {
+                            if ui.button(format!("{}\\n{}", entry.title, entry.url)).clicked() {
                                 navigate_to = Some(entry.url.clone());
-                                show_history = false;
+                                close_history = true;
                             }
                         }
                     });
+                if close_history {
+                    show_history = false;
+                }
             }
 
             if show_tabs {
+                let mut close_tabs = false;
                 egui::Window::new("Your tabs")
                     .open(&mut show_tabs)
                     .resizable(false)
@@ -810,7 +828,7 @@ impl BrowserWindow {
                                 let label = if *blank { "New tab".to_owned() } else { title.clone() };
                                 if ui.button(format!("{}  {}", if *index == self.active_tab { "●" } else { "○" }, label)).clicked() {
                                     selected_tab = Some(*index);
-                                    show_tabs = false;
+                                    close_tabs = true;
                                 }
                                 if ui.small_button("×").clicked() {
                                     close_tab = Some(*index);
@@ -818,6 +836,9 @@ impl BrowserWindow {
                             });
                         }
                     });
+                if close_tabs {
+                    show_tabs = false;
+                }
             }
         });
 
