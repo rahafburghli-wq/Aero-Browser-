@@ -329,7 +329,11 @@ impl BrowserWindow {
 
         self.shared.webviews.borrow_mut().push(webview);
         self.active_tab = self.shared.webviews.borrow().len() - 1;
-        self.address = if url.as_str() == BLANK_URL { String::new() } else { url.to_string() };
+        self.address = if url.as_str() == BLANK_URL {
+            String::new()
+        } else {
+            url.to_string()
+        };
         self.show_start_page = url.as_str() == BLANK_URL;
         if let Some(active) = self.active_webview() {
             active.show();
@@ -356,7 +360,9 @@ impl BrowserWindow {
         if let Some(active) = self.active_webview() {
             active.show();
             let active_url = active.url();
-            self.show_start_page = active_url.as_ref().is_none_or(|url| url.as_str() == BLANK_URL);
+            self.show_start_page = active_url
+                .as_ref()
+                .is_none_or(|url| url.as_str() == BLANK_URL);
             self.address = active_url
                 .filter(|url| url.as_str() != BLANK_URL)
                 .map(|url| url.to_string())
@@ -398,9 +404,16 @@ impl BrowserWindow {
                 let url = webview.url();
                 let title = webview
                     .page_title()
-                    .or_else(|| url.as_ref().and_then(|url| url.host_str().map(str::to_owned)))
+                    .or_else(|| {
+                        url.as_ref()
+                            .and_then(|url| url.host_str().map(str::to_owned))
+                    })
                     .unwrap_or_else(|| "New tab".to_owned());
-                (index, title, url.as_ref().is_none_or(|url| url.as_str() == BLANK_URL))
+                (
+                    index,
+                    title,
+                    url.as_ref().is_none_or(|url| url.as_str() == BLANK_URL),
+                )
             })
             .collect();
 
@@ -894,7 +907,9 @@ impl BrowserWindow {
                 if let Some(active) = webviews.get(self.active_tab) {
                     active.show();
                     let active_url = active.url();
-                    self.show_start_page = active_url.as_ref().is_none_or(|url| url.as_str() == BLANK_URL);
+                    self.show_start_page = active_url
+                        .as_ref()
+                        .is_none_or(|url| url.as_str() == BLANK_URL);
                     self.address = active_url
                         .filter(|url| url.as_str() != BLANK_URL)
                         .map(|url| url.to_string())
@@ -1018,7 +1033,11 @@ impl BrowserWindow {
 }
 
 fn aero_visuals(dark: bool) -> egui::Visuals {
-    let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
     if dark {
         visuals.panel_fill = egui::Color32::from_rgb(12, 19, 32);
         visuals.window_fill = egui::Color32::from_rgb(18, 29, 46);
