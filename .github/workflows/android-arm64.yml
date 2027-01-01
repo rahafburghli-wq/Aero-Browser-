@@ -93,6 +93,24 @@ jobs:
           test -x "$LINKER"
           echo "Android ARM64 linker is available: $LINKER"
 
+      - name: Add Rust Android unwinder compatibility shim
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        shell: bash
+        run: |
+          # Rust's prebuilt Android standard library still requests -lgcc.
+          # NDK r23+ replaced that archive with libunwind, so provide the
+          # compatibility linker script recommended by the Rust Android
+          # toolchain maintainers.
+          LIBUNWIND="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64" \
+            -type f -name libunwind.a -print -quit)"
+          test -n "$LIBUNWIND"
+          BUILTINS_DIR="$(dirname "$LIBUNWIND")"
+          printf 'INPUT(-lunwind)\\n' > "$BUILTINS_DIR/libgcc.a"
+          echo "AERO_ANDROID_BUILTINS_DIR=$BUILTINS_DIR" >> "$GITHUB_ENV"
+          test -s "$BUILTINS_DIR/libgcc.a"
+          echo "Installed libgcc -> libunwind compatibility script in $BUILTINS_DIR"
+
       - name: Build Aero Rust library for Android ARM64
         working-directory: ${{ runner.temp }}/servo
         env:
@@ -100,6 +118,7 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: |
           source <(./mach print-env --target aarch64-linux-android)
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-L$AERO_ANDROID_BUILTINS_DIR"
           cargo build \
             --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" \
             --target aarch64-linux-android \
